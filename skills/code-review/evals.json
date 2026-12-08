@@ -1,0 +1,30 @@
+{
+  "positive": [
+    {
+      "prompt": "review this branch against dev",
+      "expect": "code-review"
+    },
+    {
+      "prompt": "PR #123 的 diff 有沒有問題",
+      "expect": "code-review"
+    },
+    {
+      "prompt": "用 standards 同 spec 兩個軸審這個 PR",
+      "expect": "code-review"
+    }
+  ],
+  "negative": [
+    {
+      "prompt": "幫我 triage 這些 issues",
+      "expect_not": "code-review"
+    },
+    {
+      "prompt": "為什麼 bot 沒有交易",
+      "expect_not": "code-review"
+    },
+    {
+      "prompt": "把這個 spec 拆成 tickets",
+      "expect_not": "code-review"
+    }
+  ]
+}

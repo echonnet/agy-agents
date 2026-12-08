@@ -1,0 +1,34 @@
+{
+  "positive": [
+    {
+      "prompt": "完成 #1380。先核實現有 Owner、Worktree、Branch、PR 和 Review，再沿用同一 Issue lane 完成修正及交付至 MERGE_READY。",
+      "expect": "issue-workflow"
+    },
+    {
+      "prompt": "修復登入 session refresh bug。找到最接近的既有 Issue，但它缺少可執行範圍及測試驗收；沿用該 Issue 並只在必要時由 Layer 1 進行有界精煉，然後完成交付至 MERGE_READY。",
+      "expect": "issue-workflow"
+    },
+    {
+      "prompt": "請交付 #210 和 #211。不要建立批次或 Spec 整合模式；兩個 Issue 各自按相同的一 Issue、一 Worker、一 Worktree、一 Branch、一 PR 流程處理。",
+      "expect": "issue-workflow"
+    },
+    {
+      "prompt": "修復一個尚未有合適既有 Issue 的登入錯誤。先確認沒有適切 Issue，再按需要由 Layer 1 建立可執行的 Issue，然後完成交付至 MERGE_READY。",
+      "expect": "issue-workflow"
+    }
+  ],
+  "negative": [
+    {
+      "prompt": "只實作已接受的單一 Ticket #123，不需要 Issue 選擇或完整交付編排。",
+      "expect_not": "issue-workflow"
+    },
+    {
+      "prompt": "只 Review PR #421 的 diff，列出 Standards 和 Spec findings，不要修改程式或推進交付。",
+      "expect_not": "issue-workflow"
+    },
+    {
+      "prompt": "只把想法整理成 Spec，不建立或修復 Issue，也不開始實作或 PR 交付。",
+      "expect_not": "issue-workflow"
+    }
+  ]
+}

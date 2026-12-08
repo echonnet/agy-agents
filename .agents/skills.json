@@ -1,0 +1,15 @@
+{
+  "entries": [
+    {
+      "path": "./skills",
+      "include_only": [
+        "grilling",
+        "domain-modeling",
+        "codebase-design",
+        "to-spec",
+        "triage",
+        "handoff"
+      ]
+    }
+  ]
+}

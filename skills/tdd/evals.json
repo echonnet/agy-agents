@@ -1,0 +1,38 @@
+{
+  "positive": [
+    {
+      "prompt": "用 TDD 先寫一個失敗嘅 test 再實作 checkout 功能",
+      "expect": "tdd"
+    },
+    {
+      "prompt": "build this feature test-first with red-green-refactor",
+      "expect": "tdd"
+    },
+    {
+      "prompt": "喺 agreed seam 先寫 integration test driver 呢個 bug fix",
+      "expect": "tdd"
+    },
+    {
+      "prompt": "drive a vertical slice: one failing test then the minimal implementation",
+      "expect": "tdd"
+    }
+  ],
+  "negative": [
+    {
+      "prompt": "review 呢個 PR 嘅 diff，列出 findings",
+      "expect_not": "tdd"
+    },
+    {
+      "prompt": "幫我 triage 呢啲 issues 同加 label",
+      "expect_not": "tdd"
+    },
+    {
+      "prompt": "只係改一個 typo，一個 trivial edit 唔需要測試",
+      "expect_not": "tdd"
+    },
+    {
+      "prompt": "把呢個討論整理成 spec",
+      "expect_not": "tdd"
+    }
+  ]
+}

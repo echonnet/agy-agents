@@ -1,0 +1,200 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "openai/gpt-5-mini",
+  "small_model": "openai/gpt-5-mini",
+  "agents": {
+    "build": {},
+    "plan": {},
+    "title": {},
+    "explore": {},
+    "general": {}
+  },
+  "plugins": [
+    {
+      "package": "opencode-runtime-fallback@0.3.1",
+      "options": {
+        "fallback_models": [],
+        "retry_on_errors": [429, 500, 502, 503, 504],
+        "cooldown_seconds": 300,
+        "timeout_seconds": 60,
+        "notify_on_fallback": true,
+        "agents": {
+          "writer": {
+            "fallback_models": []
+          },
+          "plan": {
+            "fallback_models": []
+          },
+          "build": {
+            "fallback_models": []
+          },
+          "explore": {
+            "fallback_models": []
+          },
+          "general": {
+            "fallback_models": []
+          },
+          "title": {
+            "fallback_models": []
+          },
+          "summary": {
+            "fallback_models": []
+          },
+          "compaction": {
+            "fallback_models": []
+          },
+          "triage": {
+            "fallback_models": []
+          }
+        }
+      }
+    }
+  ],
+  "tool_output": {
+    "max_lines": 2000,
+    "max_bytes": 24000
+  },
+  "permissions": [
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/.agents/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/wiki/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/worktrees/*/.git/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/.gemini/antigravity-cli/brain/*/scratch/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "./logs/lanes/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "./plugins/agy-harness/*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.pem",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.key",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.example",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git push*--force*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push* -f*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push --force*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push -f*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push*--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push*--mirror*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push*--all*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "gh pr merge*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "gh issue close*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git reset --hard*",
+      "effect": "deny"
+    }
+  ],
+  "instructions": [
+    "~/.agents/AGENTS.md"
+  ],
+  "references": {
+    "wiki": {
+      "path": "~/wiki",
+      "description": "Optional LLM Wiki hub: repository decisions and architecture notes live under topics/<repo>/wiki/** (loaded on demand)."
+    }
+  },
+  "provider": {},
+  "mcp": {
+    "servers": {
+      "context7": {
+        "type": "local",
+        "command": [
+          "bunx",
+          "@upstash/context7-mcp@4.5.0"
+        ],
+        "disabled": true
+      },
+      "codegraph": {
+        "type": "local",
+        "command": [
+          "codegraph",
+          "serve",
+          "--mcp"
+        ],
+        "disabled": true
+      }
+    }
+  }
+}

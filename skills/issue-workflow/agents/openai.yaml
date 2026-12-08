@@ -1,0 +1,5 @@
+interface:
+  display_name: "Issue Workflow"
+  short_description: "Deliver one accepted Issue to MERGE_READY."
+policy:
+  allow_implicit_invocation: true

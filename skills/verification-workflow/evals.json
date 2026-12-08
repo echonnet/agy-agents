@@ -1,0 +1,30 @@
+{
+  "positive": [
+    {
+      "prompt": "subagent 說完成了，幫我驗證",
+      "expect": "verification-workflow"
+    },
+    {
+      "prompt": "這個 PR body 說 tests pass，幫我查證據",
+      "expect": "verification-workflow"
+    },
+    {
+      "prompt": "確認 worker 真的改了檔案",
+      "expect": "verification-workflow"
+    }
+  ],
+  "negative": [
+    {
+      "prompt": "review 這個 PR 的架構",
+      "expect_not": "verification-workflow"
+    },
+    {
+      "prompt": "幫我 triage issue",
+      "expect_not": "verification-workflow"
+    },
+    {
+      "prompt": "寫一個 PR body",
+      "expect_not": "verification-workflow"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+# Secrets, keys & credentials
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.secret
+secrets.*
+credentials.json
+
+# Runtime data, metrics & local databases
+data/
+*.prom
+*.db
+*.sqlite
+*.sqlite3
+
+# Local-only audit drafts & notes
+docs/skills-vnext3-audit-*.md
+docs/*.local.md
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# Scratch, logs & editor files
+tmp/
+logs/
+.DS_Store
+*.swp
+*.swo

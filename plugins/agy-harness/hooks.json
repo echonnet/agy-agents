@@ -1,0 +1,17 @@
+{
+  "agy-harness-neon-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "^(invoke_subagent|run_workflow|edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c \"import os, pathlib, runpy; rel = pathlib.Path('plugins/agy-harness/scripts/neon_guard_hook.py'); cwd = pathlib.Path.cwd(); cands = [os.environ.get('AGY_HARNESS_ROOT', ''), str(cwd), *(str(x) for x in cwd.parents), os.environ.get('AGENTS_HOME', ''), str(pathlib.Path.home() / '.agents')]; p = next((pathlib.Path(r).expanduser() / rel for r in cands if r and (pathlib.Path(r).expanduser() / rel).is_file()), None); runpy.run_path(str(p), run_name='__main__') if p else print('{\\\"decision\\\": \\\"deny\\\", \\\"reason\\\": \\\"neon_guard_hook.py not found; set AGY_HARNESS_ROOT or AGENTS_HOME\\\"}')\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

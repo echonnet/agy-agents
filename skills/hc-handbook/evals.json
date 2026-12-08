@@ -1,0 +1,38 @@
+{
+  "positive": [
+    {
+      "prompt": "請先核實我本機 HC 版本，再列出 hc wait 的正確語法、--children any/all、--timeout 和結果欄位；我不想重複啟動 Wait。",
+      "expect": "hc-handbook"
+    },
+    {
+      "prompt": "有一個由 Layer 1 Coordinator（Antigravity）用 hc run 啟動的 hc wait t213 正在運行；t213 是 HC Child Terminal，其 Foreground Process 是 OpenCode，並非 OpenCode Native Internal Subagent。請查明 Wait PID／PPID、OS Owner、HC Caller、Target，並判斷是否應建立第二個 Wait。",
+      "expect": "hc-handbook"
+    },
+    {
+      "prompt": "解釋 hc send --wait、同一 caller 後續 hc wait、多個並行 Wait，以及 message/turn 關聯；請以已安裝 HC source 為準。",
+      "expect": "hc-handbook"
+    },
+    {
+      "prompt": "我要在 CONFIG 執行一組較長的測試。請判斷應使用 hc exec 或 hc run --bg，設定明確 --cwd，等待同一 Terminal，讀取結果並避免重複啟動。",
+      "expect": "hc-handbook"
+    },
+    {
+      "prompt": "請用 hc templates 啟動一個獨立 HC Agent，核對 first_message.sent，並說明 false 時如何安全恢復；不要把 OpenCode native subagent 當 HC child。",
+      "expect": "hc-handbook"
+    }
+  ],
+  "negative": [
+    {
+      "prompt": "請在 Herdr 建立新 Workspace、Tab 和 Pane，並將指定 Worktree 放入該 Space。",
+      "expect_not": "hc-handbook"
+    },
+    {
+      "prompt": "我只是在普通 Bash shell 執行 sleep 20，沒有 HC Terminal；請解釋如何等待這個 shell command。",
+      "expect_not": "hc-handbook"
+    },
+    {
+      "prompt": "OpenCode 有一個 native internal subagent 正在執行。請用 OpenCode 自己的 session hierarchy 等待它，不要使用 HC。",
+      "expect_not": "hc-handbook"
+    }
+  ]
+}

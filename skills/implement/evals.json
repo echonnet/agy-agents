@@ -1,0 +1,30 @@
+{
+  "positive": [
+    {
+      "prompt": "@implement org/example-repo#150",
+      "expect": "implement"
+    },
+    {
+      "prompt": "Implement this agent-ready ticket #150",
+      "expect": "implement"
+    },
+    {
+      "prompt": "Execute the accepted single ticket #201 and commit",
+      "expect": "implement"
+    }
+  ],
+  "negative": [
+    {
+      "prompt": "Plan a new spec with unresolved design decisions",
+      "expect_not": "implement"
+    },
+    {
+      "prompt": "Review PR #157 independently",
+      "expect_not": "implement"
+    },
+    {
+      "prompt": "Orchestrate an entire dependency graph of tickets",
+      "expect_not": "implement"
+    }
+  ]
+}

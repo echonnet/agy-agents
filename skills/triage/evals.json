@@ -1,0 +1,30 @@
+{
+  "positive": [
+    {
+      "prompt": "這裡有一批新的 GitHub issue，幫我判斷哪些可以交給 agent 修",
+      "expect": "triage"
+    },
+    {
+      "prompt": "把這個 bug report 整理成 agent-ready 的 issue",
+      "expect": "triage"
+    },
+    {
+      "prompt": "issue #123 還沒有 label，幫我跑 triage 流程",
+      "expect": "triage"
+    }
+  ],
+  "negative": [
+    {
+      "prompt": "review PR #456 的 diff",
+      "expect_not": "triage"
+    },
+    {
+      "prompt": "為什麼過去兩小時沒有交易",
+      "expect_not": "triage"
+    },
+    {
+      "prompt": "幫我修這個 failing test",
+      "expect_not": "triage"
+    }
+  ]
+}

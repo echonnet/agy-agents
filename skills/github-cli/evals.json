@@ -1,0 +1,38 @@
+{
+  "positive": [
+    {
+      "prompt": "用 gh 開一個 PR，base 係 dev",
+      "expect": "github-cli"
+    },
+    {
+      "prompt": "list the open pull requests with gh for this repo",
+      "expect": "github-cli"
+    },
+    {
+      "prompt": "gh run view 個失敗 workflow log 睇下點解 fail",
+      "expect": "github-cli"
+    },
+    {
+      "prompt": "CI 通過之後用 gh pr merge 合併 #123",
+      "expect": "github-cli"
+    }
+  ],
+  "negative": [
+    {
+      "prompt": "幫我寫呢個 PR 嘅 Summary 同 Evidence body",
+      "expect_not": "github-cli"
+    },
+    {
+      "prompt": "呢個 branch 要 rebase 同 squash commit",
+      "expect_not": "github-cli"
+    },
+    {
+      "prompt": "triage 呢個 GitHub issue，幫佢加 label 同改狀態",
+      "expect_not": "github-cli"
+    },
+    {
+      "prompt": "review PR #123 嘅 diff 有冇問題",
+      "expect_not": "github-cli"
+    }
+  ]
+}
