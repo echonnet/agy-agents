@@ -22,12 +22,12 @@ Project-local Antigravity (`agy`) plugin: always-on rules, explicit `/agy-master
 - `run_workflow` — denied when structured `agentName == "agy-master"`; still available in `general agy`.
 - `edit_file` / `write_file` / `replace_file_content` / `multi_replace_file_content` / `write_to_file` — blocks direct repo edits from a Neon main agent while allowing the antigravity brain/artifact roots.
 
-`scripts/neon_guard_hook.py` trusts explicit `modelName` first (Neon blocks, verified non-Neon hints such as `flash`/`hydrogen` allow), then inspects the transcript tail (`transcriptPath`, `conversationId`, `parentConversationId`), and allows Neon brain/artifact writes via `artifactDirectoryPath`; unverified `agentName` values (including `coder`) never bypass Neon protection, and when transcript or model metadata is missing or unrecognized, it fails closed (treating the session as Neon-protected).
+`scripts/neon_guard_hook.py` trusts structured stdin fields first (`modelName`, `agentName`, `parentConversationId`, `artifactDirectoryPath`) and only then falls back to the transcript tail, so a Hydrogen `coder` on step 1 is never falsely blocked by a Neon parent conversation.
 
 ## Scripts & Tests
 
 - `scripts/neon_guard_hook.py` — the guard evaluated by `hooks.json`.
-- `../../tests/test_neon_guard_hook.py` — unit + subprocess coverage for Neon detection, structured `modelName`/`agentName`, `agy-master` whitelist/`run_workflow` denial, and fail-closed behavior.
+- `../../tests/test_neon_guard_hook.py` — unit + subprocess coverage for Neon detection, structured `modelName`/`agentName`, `agy-master` whitelist/`run_workflow` denial, and Hydrogen step-1 preservation.
 
 ## Validation
 

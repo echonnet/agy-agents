@@ -20,16 +20,16 @@ EDIT_TOOLS = frozenset(
     }
 )
 NON_NEON_HINTS = ("hydrogen", "flash", "carbon", "claude")
+# Subagents that run on Hydrogen (model: flash) even when their parent
+# conversation was started on a Neon model. Trusting the structured agentName
+# preserves Hydrogen step-1 execution before any transcript exists.
+HYDROGEN_AGENT_NAMES = frozenset({"coder", "explore", "cleaner", "lane-reader"})
 MASTER_AGENT_NAME = "agy-master"
 MASTER_ALLOWED_SUBAGENT_TYPES = frozenset({"lane-reader"})
 RUN_WORKFLOW_TOOL = "run_workflow"
 TRANSCRIPT_TAIL_BYTES = 256 * 1024
 DEFAULT_BRAIN_ROOT = Path("~/.gemini/antigravity-cli/brain")
 
-PARSE_DENY_REASON = (
-    "Blocked by agy-harness neon-guard: malformed or unparseable hook payload "
-    "(fail-closed)."
-)
 INVOKE_SUBAGENT_DENY_REASON = (
     "Blocked by agy-harness neon-guard: invoke_subagent must pass Model='flash' "
     "(or 'flash_lite'/'pro' -> Hydrogen), never 'inherit' or omitted, "
@@ -52,10 +52,14 @@ NEON_EDIT_DENY_REASON = (
     "(TypeName='coder', Model='flash') to preserve Neon context. "
     "Artifacts under .gemini/antigravity-cli/brain/ remain allowed."
 )
+PAYLOAD_PARSE_DENY_REASON = (
+    "Blocked by agy-harness neon-guard: failed to parse hook payload, args, or missing toolCall "
+    "(fail-closed)."
+)
 
 
 def _warn(message: str) -> None:
-    """Emit a diagnostic warning to stderr so fail-closed/fallback paths are observable."""
+    """Emit a diagnostic warning to stderr so fail-open paths are observable."""
     try:
         sys.stderr.write(f"[neon-guard] {message}\n")
     except OSError:
@@ -164,19 +168,22 @@ def detect_is_neon(
     parent_conversation_id: object = None,
     agent_name: object = None,
 ) -> bool:
-    """Detect whether the current session must be guarded as Neon (fail-closed True).
+    """Detect whether the current session is running on a Neon model (fail-open False).
 
-    Only an explicitly verified non-Neon model (from ``modelName`` or the
-    transcript fallback keyed by ``conversationId`` / ``parentConversationId``)
-    returns ``False``. Unverified ``agentName`` values (including ``coder``) are
-    ignored for Neon bypass; any missing, unreadable, or unrecognized model
-    metadata fails closed (returns ``True``).
+    Structured stdin fields are authoritative: an explicit ``modelName`` wins
+    (Neon checked before non-Neon hints), then a known Hydrogen ``agentName``
+    (subagents run on Flash, preserving step-1 edits before a transcript exists),
+    and only then the transcript fallback keyed by ``conversationId`` /
+    ``parentConversationId``.
     """
-    _ = agent_name  # Unverified agentName must never bypass Neon protection.
     lowered = model_name.strip().lower() if isinstance(model_name, str) else ""
     if "neon" in lowered:
         return True
     if any(hint in lowered for hint in NON_NEON_HINTS):
+        return False
+
+    resolved_agent = agent_name.strip().lower() if isinstance(agent_name, str) else ""
+    if resolved_agent in HYDROGEN_AGENT_NAMES:
         return False
 
     resolved_transcript = _resolve_transcript_path(
@@ -188,21 +195,15 @@ def detect_is_neon(
         _warn(
             f"transcript not resolved for model={model_name!r} "
             f"conversationId={conversation_id!r} "
-            f"parentConversationId={parent_conversation_id!r}; failing closed"
+            f"parentConversationId={parent_conversation_id!r}; failing open"
         )
-        return True
+        return False
 
     latest_model = _extract_latest_model_from_jsonl(resolved_transcript)
     if not latest_model:
-        _warn(f"no model resolved from {resolved_transcript}; failing closed")
-        return True
-    latest_lower = latest_model.lower()
-    if any(hint in latest_lower for hint in NON_NEON_HINTS):
+        _warn(f"no model resolved from {resolved_transcript}; failing open")
         return False
-    if "neon" in latest_lower:
-        return True
-    _warn(f"unrecognized transcript model {latest_model!r} in {resolved_transcript}; failing closed")
-    return True
+    return "neon" in latest_model.lower()
 
 
 def _structured_agent_name(payload: dict[str, object]) -> str:
@@ -247,12 +248,14 @@ def _is_inside_allowed_root(
 def _parse_args(raw_args: object) -> dict[str, object]:
     """Normalize toolCall.args from dict or JSON string into a dict (fail-closed)."""
     if raw_args is None:
-        return {}
+        _warn("missing toolCall.args (None); failing closed")
+        raise ValueError("missing toolCall.args")
     if isinstance(raw_args, dict):
         return raw_args
     if isinstance(raw_args, str):
         if not raw_args.strip():
-            return {}
+            _warn("empty toolCall.args string; failing closed")
+            raise ValueError("empty toolCall.args string")
         try:
             parsed = json.loads(raw_args)
         except json.JSONDecodeError as exc:
@@ -285,17 +288,17 @@ def evaluate_payload(payload: object, brain_root: Path | None = None) -> dict[st
     """Evaluate a PreToolUse hook payload and return a hook decision dict."""
     if not isinstance(payload, dict):
         _warn(f"invalid payload type {type(payload).__name__}; failing closed")
-        return {"decision": "deny", "reason": PARSE_DENY_REASON}
+        return {"decision": "deny", "reason": PAYLOAD_PARSE_DENY_REASON}
     tool_call = payload.get("toolCall")
     if not isinstance(tool_call, dict):
         _warn("missing or invalid toolCall in payload; failing closed")
-        return {"decision": "deny", "reason": PARSE_DENY_REASON}
+        return {"decision": "deny", "reason": PAYLOAD_PARSE_DENY_REASON}
 
     tool_name = tool_call.get("name")
     try:
         args = _parse_args(tool_call.get("args"))
     except ValueError:
-        return {"decision": "deny", "reason": PARSE_DENY_REASON}
+        return {"decision": "deny", "reason": PAYLOAD_PARSE_DENY_REASON}
     is_master = _is_agy_master(payload)
 
     if tool_name == RUN_WORKFLOW_TOOL and is_master:
@@ -349,22 +352,31 @@ def evaluate_payload(payload: object, brain_root: Path | None = None) -> dict[st
 
 def main() -> int:
     """Read PreToolUse JSON from stdin and emit decision JSON to stdout."""
+    exit_code = 0
     try:
         raw_stdin = sys.stdin.read()
-        payload = json.loads(raw_stdin) if raw_stdin.strip() else {}
-        decision = evaluate_payload(payload)
+        if not raw_stdin.strip():
+            raise ValueError("empty stdin hook payload")
+        payload = json.loads(raw_stdin)
+        if not isinstance(payload, dict) or not isinstance(payload.get("toolCall"), dict):
+            _warn("invalid hook payload or missing toolCall; failing closed")
+            decision = {"decision": "deny", "reason": PAYLOAD_PARSE_DENY_REASON}
+            exit_code = 1
+        else:
+            decision = evaluate_payload(payload)
     except Exception as exc:
         _warn(f"hook parse/evaluation error ({type(exc).__name__}): {exc}; failing closed")
         decision = {
             "decision": "deny",
-            "reason": f"{PARSE_DENY_REASON} ({type(exc).__name__})",
+            "reason": f"{PAYLOAD_PARSE_DENY_REASON} ({type(exc).__name__})",
         }
+        exit_code = 1
 
     try:
         sys.stdout.write(json.dumps(decision) + "\n")
     except OSError:
-        return 0
-    return 0
+        return 1
+    return exit_code
 
 
 if __name__ == "__main__":
