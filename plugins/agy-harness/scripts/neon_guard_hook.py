@@ -59,7 +59,7 @@ PAYLOAD_PARSE_DENY_REASON = (
 
 
 def _warn(message: str) -> None:
-    """Emit a diagnostic warning to stderr so fail-open paths are observable."""
+    """Emit a diagnostic warning to stderr so fail-closed/fallback paths are observable."""
     try:
         sys.stderr.write(f"[neon-guard] {message}\n")
     except OSError:
@@ -168,13 +168,14 @@ def detect_is_neon(
     parent_conversation_id: object = None,
     agent_name: object = None,
 ) -> bool:
-    """Detect whether the current session is running on a Neon model (fail-open False).
+    """Detect whether the current session must be guarded as Neon (fail-closed True).
 
     Structured stdin fields are authoritative: an explicit ``modelName`` wins
     (Neon checked before non-Neon hints), then a known Hydrogen ``agentName``
-    (subagents run on Flash, preserving step-1 edits before a transcript exists),
-    and only then the transcript fallback keyed by ``conversationId`` /
-    ``parentConversationId``.
+    (subagents enforced onto Hydrogen via invoke_subagent guard, preserving
+    step-1 edits before a child transcript exists), and only then the transcript
+    fallback keyed by ``conversationId`` / ``parentConversationId``. Any missing,
+    unreadable, or unrecognized transcript model fails closed (returns ``True``).
     """
     lowered = model_name.strip().lower() if isinstance(model_name, str) else ""
     if "neon" in lowered:
@@ -195,15 +196,21 @@ def detect_is_neon(
         _warn(
             f"transcript not resolved for model={model_name!r} "
             f"conversationId={conversation_id!r} "
-            f"parentConversationId={parent_conversation_id!r}; failing open"
+            f"parentConversationId={parent_conversation_id!r}; failing closed"
         )
-        return False
+        return True
 
     latest_model = _extract_latest_model_from_jsonl(resolved_transcript)
     if not latest_model:
-        _warn(f"no model resolved from {resolved_transcript}; failing open")
+        _warn(f"no model resolved from {resolved_transcript}; failing closed")
+        return True
+    latest_lower = latest_model.lower()
+    if "neon" in latest_lower:
+        return True
+    if any(hint in latest_lower for hint in NON_NEON_HINTS):
         return False
-    return "neon" in latest_model.lower()
+    _warn(f"unrecognized transcript model {latest_model!r} in {resolved_transcript}; failing closed")
+    return True
 
 
 def _structured_agent_name(payload: dict[str, object]) -> str:

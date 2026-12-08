@@ -284,10 +284,22 @@ def test_auto_model_uses_structured_jsonl_planner_response(tmp_path: Path) -> No
         == "deny"
     )
 
-    # Missing transcript fails open so brand-new Hydrogen subagent on step 1 is never blocked.
+    # Missing transcript fails closed for repo edits when agentName is not a Hydrogen subagent,
+    # while brain artifacts remain allowed.
     assert (
         neon_guard_hook.evaluate_payload(
             _make_payload("edit_file", {"Path": repo_target}, conversation_id="conv-missing"),
+            brain_root=tmp_path,
+        )["decision"]
+        == "deny"
+    )
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload(
+                "write_file",
+                {"Path": str(tmp_path / "conv-missing" / "scratch" / "plan.md")},
+                conversation_id="conv-missing",
+            ),
             brain_root=tmp_path,
         )
         == ALLOW
@@ -308,8 +320,8 @@ def test_auto_model_reads_large_transcript_tail_and_guards_unsafe_conv_id(
         ],
     )
     assert neon_guard_hook.detect_is_neon("auto", "conv-large", tmp_path) is True
-    assert neon_guard_hook.detect_is_neon("auto", "../conv-large", tmp_path) is False
-    assert neon_guard_hook.detect_is_neon("auto", "conv/large", tmp_path) is False
+    assert neon_guard_hook.detect_is_neon("auto", "../conv-large", tmp_path) is True
+    assert neon_guard_hook.detect_is_neon("auto", "conv/large", tmp_path) is True
 
 
 def test_subprocess_e2e_from_plugin_dir(tmp_path: Path) -> None:
@@ -431,26 +443,37 @@ def test_neon_invoke_subagent_strictly_blocks_missing_inherit_or_invalid_model(
         assert "[neon-guard]" in capsys.readouterr().err
 
 
-def test_fail_open_diagnostics_emit_neon_guard_warnings_to_stderr(
+def test_fail_closed_diagnostics_emit_neon_guard_warnings_to_stderr(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 1. Missing transcript fail-open emits diagnostic warning.
+    repo_target = str(REPO_ROOT / "README.md")
+    brain_target = str(tmp_path / "conv-nope" / "plan.md")
+
+    # 1. Missing transcript fails closed for repo edits and allows brain artifacts.
     res_missing = neon_guard_hook.evaluate_payload(
-        _make_payload("edit_file", {"Path": str(REPO_ROOT / "README.md")}, conversation_id="conv-nope"),
+        _make_payload("edit_file", {"Path": repo_target}, conversation_id="conv-nope"),
         brain_root=tmp_path,
     )
-    assert res_missing == ALLOW
+    assert res_missing["decision"] == "deny"
     err = capsys.readouterr().err
     assert "[neon-guard]" in err
     assert "transcript not resolved" in err
+    assert "failing closed" in err
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload("write_file", {"Path": brain_target}, conversation_id="conv-nope"),
+            brain_root=tmp_path,
+        )
+        == ALLOW
+    )
 
-    # 2. Unsafe conversationId emits diagnostic warning.
-    assert neon_guard_hook.detect_is_neon("auto", "../escape", tmp_path) is False
+    # 2. Unsafe conversationId fails closed and emits diagnostic warning.
+    assert neon_guard_hook.detect_is_neon("auto", "../escape", tmp_path) is True
     err = capsys.readouterr().err
     assert "[neon-guard]" in err
     assert "unsafe conversationId" in err
 
-    # 3. Transcript tail miss (>256KB trailing padding pushes PLANNER_RESPONSE out of tail).
+    # 3. Transcript tail miss (>256KB trailing padding pushes PLANNER_RESPONSE out of tail) fails closed.
     padding = json.dumps({"type": "GENERIC", "content": "x" * (300 * 1024)})
     _write_transcript(
         tmp_path,
@@ -460,10 +483,72 @@ def test_fail_open_diagnostics_emit_neon_guard_warnings_to_stderr(
             padding,
         ],
     )
-    assert neon_guard_hook.detect_is_neon("auto", "conv-tail-miss", tmp_path) is False
+    assert neon_guard_hook.detect_is_neon("auto", "conv-tail-miss", tmp_path) is True
     err = capsys.readouterr().err
     assert "[neon-guard]" in err
     assert "transcript tail miss" in err
+
+    # 3b. Empty transcript or unrecognized transcript model fails closed (deny repo, allow brain).
+    empty_transcript = tmp_path / "conv-empty" / ".system_generated" / "logs" / "transcript.jsonl"
+    empty_transcript.parent.mkdir(parents=True, exist_ok=True)
+    empty_transcript.write_text("", encoding="utf-8")
+    assert neon_guard_hook.detect_is_neon("", "conv-empty", tmp_path) is True
+    assert "failing closed" in capsys.readouterr().err
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload("edit_file", {"Path": repo_target}, model_name="", conversation_id="conv-empty"),
+            brain_root=tmp_path,
+        )["decision"]
+        == "deny"
+    )
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload(
+                "write_file",
+                {"Path": str(tmp_path / "conv-empty" / "notes.md")},
+                model_name="",
+                conversation_id="conv-empty",
+            ),
+            brain_root=tmp_path,
+        )
+        == ALLOW
+    )
+
+    _write_transcript(
+        tmp_path,
+        "conv-unrecognized",
+        [json.dumps({"type": "PLANNER_RESPONSE", "model": "mystery-unknown-model"})],
+    )
+    assert neon_guard_hook.detect_is_neon("unknown-tier", "conv-unrecognized", tmp_path) is True
+    err_unrecognized = capsys.readouterr().err
+    assert "unrecognized transcript model" in err_unrecognized
+    assert "failing closed" in err_unrecognized
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload(
+                "edit_file",
+                {"Path": repo_target},
+                model_name="unknown-tier",
+                conversation_id="conv-unrecognized",
+                agent_name="mystery-worker",
+            ),
+            brain_root=tmp_path,
+        )["decision"]
+        == "deny"
+    )
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload(
+                "write_file",
+                {"Path": str(tmp_path / "conv-unrecognized" / "notes.md")},
+                model_name="unknown-tier",
+                conversation_id="conv-unrecognized",
+                agent_name="mystery-worker",
+            ),
+            brain_root=tmp_path,
+        )
+        == ALLOW
+    )
 
     # 4. Invalid payload / missing toolCall / malformed args fail closed and emit warning.
     assert neon_guard_hook.evaluate_payload(["not-a-dict"], brain_root=tmp_path)["decision"] == "deny"
@@ -618,16 +703,32 @@ def test_hydrogen_subagent_agent_name_preserves_step_one_edits(tmp_path: Path) -
     )
 
     # Step-1 coder/explore/cleaner/lane-reader has no transcript yet but runs on Hydrogen;
-    # structured agentName must prevent a false Neon block while the parent is Neon.
+    # structured agentName must prevent a false Neon block even when no transcript exists
+    # or the parent transcript is Neon (as long as modelName does not contain "neon").
     for agent_name in ("coder", "explore", "cleaner", "lane-reader"):
-        payload = _make_payload(
-            "write_file",
-            {"Path": repo_target},
-            model_name="auto",
-            conversation_id="conv-neon-parent",
-            agent_name=agent_name,
-        )
-        assert neon_guard_hook.evaluate_payload(payload, brain_root=tmp_path) == ALLOW
+        for model_name, conv_id in (("auto", "conv-neon-parent"), ("", "conv-no-transcript")):
+            payload = _make_payload(
+                "write_file",
+                {"Path": repo_target},
+                model_name=model_name,
+                conversation_id=conv_id,
+                agent_name=agent_name,
+            )
+            assert neon_guard_hook.evaluate_payload(payload, brain_root=tmp_path) == ALLOW
+
+    # Explicit "neon" in modelName still denies repo edits even if agentName="coder".
+    neon_coder_payload = _make_payload(
+        "write_file",
+        {"Path": repo_target},
+        model_name="gemini-4-neon-medium",
+        conversation_id="conv-no-transcript",
+        agent_name="coder",
+    )
+    assert (
+        neon_guard_hook.evaluate_payload(neon_coder_payload, brain_root=tmp_path)["decision"]
+        == "deny"
+    )
+    assert neon_guard_hook.detect_is_neon("gemini-4-neon-medium", "conv-no-transcript", tmp_path, agent_name="coder") is True
 
     # Any unknown agentName still falls back to the Neon transcript.
     unknown_payload = _make_payload(
