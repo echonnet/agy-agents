@@ -284,13 +284,25 @@ def test_auto_model_uses_structured_jsonl_planner_response(tmp_path: Path) -> No
         == "deny"
     )
 
-    # Missing transcript fails closed so unverified sessions cannot bypass Neon guard.
+    # Missing transcript fails closed for repo edits when agentName is not a Hydrogen subagent,
+    # while brain artifacts remain allowed.
     assert (
         neon_guard_hook.evaluate_payload(
             _make_payload("edit_file", {"Path": repo_target}, conversation_id="conv-missing"),
             brain_root=tmp_path,
         )["decision"]
         == "deny"
+    )
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload(
+                "write_file",
+                {"Path": str(tmp_path / "conv-missing" / "scratch" / "plan.md")},
+                conversation_id="conv-missing",
+            ),
+            brain_root=tmp_path,
+        )
+        == ALLOW
     )
 
 
@@ -327,13 +339,23 @@ def test_subprocess_e2e_from_plugin_dir(tmp_path: Path) -> None:
             check=False,
         )
 
-    # 1. Malformed JSON -> fail-closed exit 0 with explicit deny decision + diagnostic warning.
+    # 1. Malformed JSON / empty stdin / missing toolCall -> fail-closed exit != 0 + deny + warning.
     malformed = _run_hook("{not valid json")
-    assert malformed.returncode == 0
+    assert malformed.returncode != 0
     malformed_json = json.loads(malformed.stdout)
     assert malformed_json["decision"] == "deny"
     assert "fail-closed" in malformed_json["reason"]
     assert "[neon-guard]" in malformed.stderr
+
+    empty = _run_hook("   ")
+    assert empty.returncode != 0
+    assert json.loads(empty.stdout)["decision"] == "deny"
+    assert "[neon-guard]" in empty.stderr
+
+    missing_tool = _run_hook(json.dumps({"modelName": "auto"}))
+    assert missing_tool.returncode != 0
+    assert json.loads(missing_tool.stdout)["decision"] == "deny"
+    assert "[neon-guard]" in missing_tool.stderr
 
     # 2. invoke_subagent with inherit -> deny.
     inherit_res = _run_hook(
@@ -421,12 +443,15 @@ def test_neon_invoke_subagent_strictly_blocks_missing_inherit_or_invalid_model(
         assert "[neon-guard]" in capsys.readouterr().err
 
 
-def test_diagnostics_and_fail_closed_parse_guards(
+def test_fail_closed_diagnostics_emit_neon_guard_warnings_to_stderr(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 1. Missing transcript fails closed and emits diagnostic warning.
+    repo_target = str(REPO_ROOT / "README.md")
+    brain_target = str(tmp_path / "conv-nope" / "plan.md")
+
+    # 1. Missing transcript fails closed for repo edits and allows brain artifacts.
     res_missing = neon_guard_hook.evaluate_payload(
-        _make_payload("edit_file", {"Path": str(REPO_ROOT / "README.md")}, conversation_id="conv-nope"),
+        _make_payload("edit_file", {"Path": repo_target}, conversation_id="conv-nope"),
         brain_root=tmp_path,
     )
     assert res_missing["decision"] == "deny"
@@ -434,6 +459,13 @@ def test_diagnostics_and_fail_closed_parse_guards(
     assert "[neon-guard]" in err
     assert "transcript not resolved" in err
     assert "failing closed" in err
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload("write_file", {"Path": brain_target}, conversation_id="conv-nope"),
+            brain_root=tmp_path,
+        )
+        == ALLOW
+    )
 
     # 2. Unsafe conversationId fails closed and emits diagnostic warning.
     assert neon_guard_hook.detect_is_neon("auto", "../escape", tmp_path) is True
@@ -455,6 +487,68 @@ def test_diagnostics_and_fail_closed_parse_guards(
     err = capsys.readouterr().err
     assert "[neon-guard]" in err
     assert "transcript tail miss" in err
+
+    # 3b. Empty transcript or unrecognized transcript model fails closed (deny repo, allow brain).
+    empty_transcript = tmp_path / "conv-empty" / ".system_generated" / "logs" / "transcript.jsonl"
+    empty_transcript.parent.mkdir(parents=True, exist_ok=True)
+    empty_transcript.write_text("", encoding="utf-8")
+    assert neon_guard_hook.detect_is_neon("", "conv-empty", tmp_path) is True
+    assert "failing closed" in capsys.readouterr().err
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload("edit_file", {"Path": repo_target}, model_name="", conversation_id="conv-empty"),
+            brain_root=tmp_path,
+        )["decision"]
+        == "deny"
+    )
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload(
+                "write_file",
+                {"Path": str(tmp_path / "conv-empty" / "notes.md")},
+                model_name="",
+                conversation_id="conv-empty",
+            ),
+            brain_root=tmp_path,
+        )
+        == ALLOW
+    )
+
+    _write_transcript(
+        tmp_path,
+        "conv-unrecognized",
+        [json.dumps({"type": "PLANNER_RESPONSE", "model": "mystery-unknown-model"})],
+    )
+    assert neon_guard_hook.detect_is_neon("unknown-tier", "conv-unrecognized", tmp_path) is True
+    err_unrecognized = capsys.readouterr().err
+    assert "unrecognized transcript model" in err_unrecognized
+    assert "failing closed" in err_unrecognized
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload(
+                "edit_file",
+                {"Path": repo_target},
+                model_name="unknown-tier",
+                conversation_id="conv-unrecognized",
+                agent_name="mystery-worker",
+            ),
+            brain_root=tmp_path,
+        )["decision"]
+        == "deny"
+    )
+    assert (
+        neon_guard_hook.evaluate_payload(
+            _make_payload(
+                "write_file",
+                {"Path": str(tmp_path / "conv-unrecognized" / "notes.md")},
+                model_name="unknown-tier",
+                conversation_id="conv-unrecognized",
+                agent_name="mystery-worker",
+            ),
+            brain_root=tmp_path,
+        )
+        == ALLOW
+    )
 
     # 4. Invalid payload / missing toolCall / malformed args fail closed and emit warning.
     assert neon_guard_hook.evaluate_payload(["not-a-dict"], brain_root=tmp_path)["decision"] == "deny"
@@ -600,88 +694,53 @@ def test_structured_model_name_precedes_transcript_fallback(tmp_path: Path) -> N
     )
 
 
-def test_unverified_agent_name_fails_closed_without_verified_non_neon_model(tmp_path: Path) -> None:
+def test_hydrogen_subagent_agent_name_preserves_step_one_edits(tmp_path: Path) -> None:
     repo_target = str(REPO_ROOT / "README.md")
     _write_transcript(
         tmp_path,
         "conv-neon-parent",
         [json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-medium"})],
     )
-    _write_transcript(
-        tmp_path,
-        "conv-hydrogen-coder",
-        [json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen-tiered-high"})],
-    )
 
-    # Unverified agentName="coder" MUST NOT bypass Neon guard when modelName is "auto"/missing
-    # and the resolved transcript is Neon or missing (fail-closed True / deny).
-    coder_neon_tx = _make_payload(
+    # Step-1 coder/explore/cleaner/lane-reader has no transcript yet but runs on Hydrogen;
+    # structured agentName must prevent a false Neon block even when no transcript exists
+    # or the parent transcript is Neon (as long as modelName does not contain "neon").
+    for agent_name in ("coder", "explore", "cleaner", "lane-reader"):
+        for model_name, conv_id in (("auto", "conv-neon-parent"), ("", "conv-no-transcript")):
+            payload = _make_payload(
+                "write_file",
+                {"Path": repo_target},
+                model_name=model_name,
+                conversation_id=conv_id,
+                agent_name=agent_name,
+            )
+            assert neon_guard_hook.evaluate_payload(payload, brain_root=tmp_path) == ALLOW
+
+    # Explicit "neon" in modelName still denies repo edits even if agentName="coder".
+    neon_coder_payload = _make_payload(
+        "write_file",
+        {"Path": repo_target},
+        model_name="gemini-4-neon-medium",
+        conversation_id="conv-no-transcript",
+        agent_name="coder",
+    )
+    assert (
+        neon_guard_hook.evaluate_payload(neon_coder_payload, brain_root=tmp_path)["decision"]
+        == "deny"
+    )
+    assert neon_guard_hook.detect_is_neon("gemini-4-neon-medium", "conv-no-transcript", tmp_path, agent_name="coder") is True
+
+    # Any unknown agentName still falls back to the Neon transcript.
+    unknown_payload = _make_payload(
         "write_file",
         {"Path": repo_target},
         model_name="auto",
         conversation_id="conv-neon-parent",
-        agent_name="coder",
+        agent_name="mystery-worker",
     )
-    assert neon_guard_hook.evaluate_payload(coder_neon_tx, brain_root=tmp_path)["decision"] == "deny"
-
-    coder_missing_tx = _make_payload(
-        "edit_file",
-        {"Path": repo_target},
-        model_name="auto",
-        conversation_id="conv-missing",
-        agent_name="coder",
+    assert (
+        neon_guard_hook.evaluate_payload(unknown_payload, brain_root=tmp_path)["decision"] == "deny"
     )
-    assert neon_guard_hook.evaluate_payload(coder_missing_tx, brain_root=tmp_path)["decision"] == "deny"
-    assert neon_guard_hook.detect_is_neon(None, None, tmp_path, agent_name="coder") is True
-    assert neon_guard_hook.detect_is_neon("auto", "conv-missing", tmp_path, agent_name="coder") is True
-
-    # Explicit verified non-Neon modelName (e.g. flash / Hydrogen) allows coder edits.
-    for non_neon_model in ("flash", "gemini-4-hydrogen-tiered-high"):
-        coder_verified_model = _make_payload(
-            "edit_file",
-            {"Path": repo_target},
-            model_name=non_neon_model,
-            conversation_id="conv-missing",
-            agent_name="coder",
-        )
-        assert neon_guard_hook.evaluate_payload(coder_verified_model, brain_root=tmp_path) == ALLOW
-        assert (
-            neon_guard_hook.detect_is_neon(
-                non_neon_model, "conv-missing", tmp_path, agent_name="coder"
-            )
-            is False
-        )
-
-    # Verified non-Neon transcript also allows coder edits when modelName is "auto".
-    coder_hydrogen_tx = _make_payload(
-        "edit_file",
-        {"Path": repo_target},
-        model_name="auto",
-        conversation_id="conv-hydrogen-coder",
-        agent_name="coder",
-    )
-    assert neon_guard_hook.evaluate_payload(coder_hydrogen_tx, brain_root=tmp_path) == ALLOW
-
-    # Even for coder, an explicit Neon modelName stays blocked.
-    coder_neon_model = _make_payload(
-        "edit_file",
-        {"Path": repo_target},
-        model_name="gemini-4-neon-medium",
-        conversation_id="conv-hydrogen-coder",
-        agent_name="coder",
-    )
-    assert neon_guard_hook.evaluate_payload(coder_neon_model, brain_root=tmp_path)["decision"] == "deny"
-
-    # Read-only / non-edit subagents and unknown agentNames also fail closed.
-    for agent_name in ("explore", "cleaner", "lane-reader", "mystery-worker"):
-        blocked_payload = _make_payload(
-            "write_file",
-            {"Path": repo_target},
-            model_name="auto",
-            conversation_id="conv-neon-parent",
-            agent_name=agent_name,
-        )
-        assert neon_guard_hook.evaluate_payload(blocked_payload, brain_root=tmp_path)["decision"] == "deny"
 
     # agy-master is always blocked from repo edits even on Hydrogen.
     master_edit = _make_payload(
@@ -691,55 +750,6 @@ def test_unverified_agent_name_fails_closed_without_verified_non_neon_model(tmp_
         agent_name="agy-master",
     )
     assert neon_guard_hook.evaluate_payload(master_edit, brain_root=tmp_path)["decision"] == "deny"
-
-
-def test_missing_or_unrecognized_metadata_fails_closed(tmp_path: Path) -> None:
-    repo_target = str(REPO_ROOT / "README.md")
-
-    # Missing modelName + missing conversationId/transcript -> fail-closed True / deny.
-    assert neon_guard_hook.detect_is_neon(None, None, tmp_path) is True
-    assert neon_guard_hook.detect_is_neon("", "", tmp_path) is True
-    assert neon_guard_hook.detect_is_neon("unrecognized-model", "conv-missing", tmp_path) is True
-
-    minimal_edit = {
-        "toolCall": {
-            "id": "toolu_min",
-            "name": "edit_file",
-            "args": {"Path": repo_target},
-        }
-    }
-    assert neon_guard_hook.evaluate_payload(minimal_edit, brain_root=tmp_path)["decision"] == "deny"
-
-    # Missing metadata still enforces invoke_subagent Model check and allows brain-root writes.
-    minimal_subagent = {
-        "toolCall": {
-            "id": "toolu_sub",
-            "name": "invoke_subagent",
-            "args": {},
-        }
-    }
-    assert neon_guard_hook.evaluate_payload(minimal_subagent, brain_root=tmp_path)["decision"] == "deny"
-
-    brain_write = {
-        "conversationId": "conv-missing",
-        "toolCall": {
-            "id": "toolu_brain",
-            "name": "write_file",
-            "args": {"Path": str(tmp_path / "conv-missing" / "notes.md")},
-        },
-    }
-    assert neon_guard_hook.evaluate_payload(brain_write, brain_root=tmp_path) == ALLOW
-
-    # Empty transcript or transcript with unrecognized model fails closed.
-    _write_transcript(tmp_path, "conv-empty", [])
-    assert neon_guard_hook.detect_is_neon("auto", "conv-empty", tmp_path) is True
-
-    _write_transcript(
-        tmp_path,
-        "conv-unknown",
-        [json.dumps({"type": "PLANNER_RESPONSE", "model": "mystery-tier"})],
-    )
-    assert neon_guard_hook.detect_is_neon("auto", "conv-unknown", tmp_path) is True
 
 
 def test_auto_model_falls_back_to_parent_conversation_transcript(tmp_path: Path) -> None:
@@ -784,7 +794,21 @@ def test_hooks_config_routes_master_guard_tools(tmp_path: Path) -> None:
     assert res.returncode == 0
     assert json.loads(res.stdout)["decision"] == "deny"
 
-    # 2. Running from a repo subdirectory without env overrides walks cwd.parents.
+    # 2. Malformed stdin through portable hooks command still exits non-zero and denies.
+    res_bad = subprocess.run(
+        command,
+        shell=True,
+        cwd=tmp_path,
+        env=env,
+        input="{not-json",
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert res_bad.returncode != 0
+    assert json.loads(res_bad.stdout)["decision"] == "deny"
+
+    # 3. Running from a repo subdirectory without env overrides walks cwd.parents.
     sub_env = os.environ.copy()
     sub_env.pop("AGY_HARNESS_ROOT", None)
     sub_env["AGENTS_HOME"] = str(tmp_path / "empty-agents")
@@ -803,7 +827,7 @@ def test_hooks_config_routes_master_guard_tools(tmp_path: Path) -> None:
     assert res_sub.returncode == 0
     assert json.loads(res_sub.stdout) == ALLOW
 
-    # 3. Missing hook anywhere fails closed with deny.
+    # 4. Missing hook anywhere fails closed with deny.
     res_miss = subprocess.run(
         command,
         shell=True,
@@ -816,6 +840,109 @@ def test_hooks_config_routes_master_guard_tools(tmp_path: Path) -> None:
     )
     assert res_miss.returncode == 0
     assert json.loads(res_miss.stdout)["decision"] == "deny"
+
+
+@pytest.mark.parametrize("bad_args", [None, "", "   ", "{bad-json", "[1, 2]", 123])
+def test_malformed_tool_args_fail_closed_even_on_hydrogen(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], bad_args: object
+) -> None:
+    payload = _make_payload(
+        "edit_file",
+        bad_args,  # type: ignore[arg-type]
+        model_name="gemini-4-hydrogen-tiered-high",
+    )
+    result = neon_guard_hook.evaluate_payload(payload, brain_root=tmp_path)
+    assert result["decision"] == "deny"
+    assert "fail-closed" in result["reason"]
+    assert "[neon-guard]" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("empty_args", [{}, "{}"])
+def test_empty_dict_args_deny_guarded_tools_and_allow_zero_arg_tools(
+    tmp_path: Path, empty_args: dict[str, object] | str
+) -> None:
+    # Guarded tools without required args fail closed.
+    subagent_res = neon_guard_hook.evaluate_payload(
+        _make_payload("invoke_subagent", empty_args, model_name="gemini-4-hydrogen-tiered-high"),
+        brain_root=tmp_path,
+    )
+    assert subagent_res["decision"] == "deny"
+
+    for edit_tool in ("edit_file", "write_file"):
+        edit_res = neon_guard_hook.evaluate_payload(
+            _make_payload(edit_tool, empty_args, model_name="gemini-4-neon-medium"),
+            brain_root=tmp_path,
+        )
+        assert edit_res["decision"] == "deny"
+
+    # Valid zero-argument non-guarded tools are allowed.
+    non_guarded = neon_guard_hook.evaluate_payload(
+        _make_payload("list_resources", empty_args, model_name="gemini-4-neon-medium"),
+        brain_root=tmp_path,
+    )
+    assert non_guarded == ALLOW
+
+
+@pytest.mark.parametrize("missing_args", [None, ""])
+def test_zero_arg_non_guarded_tool_denies_none_or_empty_string_args(
+    tmp_path: Path, missing_args: object
+) -> None:
+    res = neon_guard_hook.evaluate_payload(
+        _make_payload(
+            "list_resources",
+            missing_args,  # type: ignore[arg-type]
+            model_name="gemini-4-neon-medium",
+        ),
+        brain_root=tmp_path,
+    )
+    assert res["decision"] == "deny"
+    assert "fail-closed" in res["reason"]
+
+
+def test_main_fails_closed_nonzero_on_unexpected_exception(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import io
+
+    valid_stdin = json.dumps(_make_payload("invoke_subagent", {"Model": "flash"}))
+    monkeypatch.setattr("sys.stdin", io.StringIO(valid_stdin))
+
+    def _boom(_payload: object) -> dict[str, str]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(neon_guard_hook, "evaluate_payload", _boom)
+    assert neon_guard_hook.main() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["decision"] == "deny"
+    assert "RuntimeError" in out["reason"]
+
+
+def test_agy_harness_plugin_workflow_contract_clauses() -> None:
+    plugin_meta = json.loads((PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8"))
+    assert plugin_meta["name"] == "agy-harness"
+
+    required_clauses = {
+        "agents/coder.md": ("codex exec -s read-only", "NotificationTimeoutSeconds", "</dev/null"),
+        "agents/cleaner.md": (
+            "codex exec -s read-only",
+            "codex_review_status.py",
+            "NotificationTimeoutSeconds",
+            "</dev/null",
+            "pending-deploy-verify",
+            "ready-for-agent",
+        ),
+        "agents/explore.md": ("NotificationTimeoutSeconds", "</dev/null"),
+        "rules/AGENTS.md": (
+            "NotificationTimeoutSeconds",
+            "</dev/null",
+            "pending-deploy-verify",
+            "ready-for-agent",
+        ),
+    }
+    for rel_path, clauses in required_clauses.items():
+        text = (PLUGIN_DIR / rel_path).read_text(encoding="utf-8")
+        for clause in clauses:
+            assert clause in text, f"{rel_path} missing {clause!r}"
 
 
 def test_subprocess_e2e_agy_master_enforcement(tmp_path: Path) -> None:
