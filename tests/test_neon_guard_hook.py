@@ -857,6 +857,48 @@ def test_malformed_tool_args_fail_closed_even_on_hydrogen(
     assert "[neon-guard]" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("empty_args", [{}, "{}"])
+def test_empty_dict_args_deny_guarded_tools_and_allow_zero_arg_tools(
+    tmp_path: Path, empty_args: dict[str, object] | str
+) -> None:
+    # Guarded tools without required args fail closed.
+    subagent_res = neon_guard_hook.evaluate_payload(
+        _make_payload("invoke_subagent", empty_args, model_name="gemini-4-hydrogen-tiered-high"),
+        brain_root=tmp_path,
+    )
+    assert subagent_res["decision"] == "deny"
+
+    for edit_tool in ("edit_file", "write_file"):
+        edit_res = neon_guard_hook.evaluate_payload(
+            _make_payload(edit_tool, empty_args, model_name="gemini-4-neon-medium"),
+            brain_root=tmp_path,
+        )
+        assert edit_res["decision"] == "deny"
+
+    # Valid zero-argument non-guarded tools are allowed.
+    non_guarded = neon_guard_hook.evaluate_payload(
+        _make_payload("list_resources", empty_args, model_name="gemini-4-neon-medium"),
+        brain_root=tmp_path,
+    )
+    assert non_guarded == ALLOW
+
+
+@pytest.mark.parametrize("missing_args", [None, ""])
+def test_zero_arg_non_guarded_tool_denies_none_or_empty_string_args(
+    tmp_path: Path, missing_args: object
+) -> None:
+    res = neon_guard_hook.evaluate_payload(
+        _make_payload(
+            "list_resources",
+            missing_args,  # type: ignore[arg-type]
+            model_name="gemini-4-neon-medium",
+        ),
+        brain_root=tmp_path,
+    )
+    assert res["decision"] == "deny"
+    assert "fail-closed" in res["reason"]
+
+
 def test_main_fails_closed_nonzero_on_unexpected_exception(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

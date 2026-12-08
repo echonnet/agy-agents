@@ -10,7 +10,7 @@ Project-local Antigravity (`agy`) plugin: always-on rules, explicit `/agy-master
 | `explore` | `general agy` subagent | `flash` | Read-only codebase/git/GitHub/ops recon (distinct from OpenCode `explore`); ≤1KB digest. |
 | `lane-reader` | `general agy` + `/agy-master` subagent | `flash` | Read-only digest of Issue bodies, settlements, `codex_r*_raw.txt`, diffs, and pane tails; ≤1KB reply. |
 | `coder` | `general agy` subagent | `flash` | Edits code/docs/tests, runs checks, creates local commits inside a caller-owned isolated worktree; no push/PR/merge. |
-| `cleaner` | `general agy` subagent | `flash` | Pushes the feature branch, opens the PR, enforces the `codex_review_status.py` gate, merges to `dev`, and delegates FF-sync/cleanup to `lane-closeout.sh`; no file edits. |
+| `cleaner` | `general agy` subagent | `flash` | Pushes the feature branch, opens the PR, enforces the `codex_review_status.py` gate, merges to `dev`, applies `pending-deploy-verify` closeout discipline when live/container verification is still pending, and delegates FF-sync/cleanup to `lane-closeout.sh`; no file edits. |
 
 `define_subagent` is intentionally absent from `agy-master`: `lane-reader` must be already discoverable from this plugin.
 
